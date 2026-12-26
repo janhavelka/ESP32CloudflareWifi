@@ -2,9 +2,11 @@
 
 2026-12-25 · [`main` at `150d9be3a487`](https://github.com/janhavelka/ESP32CloudflareWifi/commit/150d9be3a4874d4910ffdc7b46205a023f74f654)
 
-**3 confirmed functional bugs.**
+**3 open findings** · 1 medium, 2 low
 
-## Scope and evidence
+Rechecked 2026-12-26 against `e62b30d`. These findings concern the [synthetic test client](../README.md#L1-L5). The original host probe used stubbed HTTP. It establishes local output and command dispatch only.
+
+## Original review and evidence
 
 Serial command parser, time and WiFi setup, request and response lifecycle, synthetic batch construction, and documented ingest response contract.
 
@@ -13,6 +15,8 @@ Reviewed the source and local contract. Compiled and ran a C++17 host probe usin
 [`src/main.cpp:64-99`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L64-L99) · [`src/main.cpp:132-172`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L132-L172) · [`src/main.cpp:341-407`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L341-L407) · [`src/main.cpp:438-495`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L438-L495) · [`src/main.cpp:497-626`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L497-L626) · [`src/main.cpp:628-677`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L628-L677) · [`docs/batch-ingest-message-and-replay.md:215-232`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/docs/batch-ingest-message-and-replay.md#L215-L232)
 
 ## 1. Batch preview and failed requests report an accepted sequence
+
+**Low** · The serial output can mislead an operator about the synthetic batch. This proof of concept has no local replay queue that would discard samples on that basis.
 
 [`src/main.cpp:584-594`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L584-L594) · [`src/main.cpp:613-625`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L613-L625) · [`docs/batch-ingest-message-and-replay.md:217-232`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/docs/batch-ingest-message-and-replay.md#L217-L232)
 
@@ -26,6 +30,8 @@ Reviewed the source and local contract. Compiled and ran a C++17 host probe usin
 
 ## 2. Valid accepted JSON response is reported as a failed batch
 
+**Low** · Whitespace alone can change the displayed result. No automatic replay or queue update follows this status.
+
 [`src/main.cpp:613-625`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L613-L625) · [`docs/batch-ingest-message-and-replay.md:217-232`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/docs/batch-ingest-message-and-replay.md#L217-L232)
 
 **Reproduction** Return HTTP 200 with the documented accepted response formatted as JSON with a space between the status key colon and its string value.
@@ -38,11 +44,13 @@ Reviewed the source and local contract. Compiled and ran a C++17 host probe usin
 
 ## 3. Oversized serial line can execute a different command
 
+**Medium** · A malformed serial command can trigger a real synthetic batch submission if WiFi, time setup and batch construction succeed.
+
 [`src/main.cpp:21-22`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L21-L22) · [`src/main.cpp:628-650`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L628-L650) · [`src/main.cpp:665-677`](https://github.com/janhavelka/ESP32CloudflareWifi/blob/150d9be3a4874d4910ffdc7b46205a023f74f654/src/main.cpp#L665-L677)
 
 **Reproduction** Send a single serial line consisting of 90 spaces followed by batchx and LF.
 
-**Observed behavior** The buffer stores only the first 95 characters and silently drops x. Leading whitespace is then removed and the line dispatches batch, causing an unintended POST instead of rejecting an unknown or oversized command.
+**Observed behavior** The buffer stores only the first 95 characters and silently drops x. Leading whitespace is then removed and the line dispatches `batch`. Under the probe's successful setup conditions the HTTP stub received one unintended POST.
 
 **Recommended fix** Track overflow until the line terminator, discard the entire oversized line, and report a command-length error before processing the next line.
 
